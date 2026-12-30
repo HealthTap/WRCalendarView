@@ -8,6 +8,7 @@
 
 import UIKit
 import DateToolsSwift
+import os
 
 public protocol WRWeekViewDelegate: NSObjectProtocol  {
     func view(startDate: Date, interval: Int)
@@ -259,6 +260,22 @@ public class WRWeekView: UIView {
         eventBySection = events.group { dateFormatter.string(from: $0.startDate) }
     }
     
+    /// Returns nil when `indexPath` is out of date. `updateView` and the `timeZone` setter change which day a section
+    /// stands for before the collection view reloads, so a layout pass in between asks for items that no longer exist.
+    /// The pending reload then corrects what is on screen.
+    fileprivate func event(at indexPath: IndexPath) -> WREventType? {
+        let key = dateFormatter.string(from: flowLayout.dateForColumnHeader(at: indexPath))
+        guard let events = eventBySection[key], indexPath.item < events.count else {
+            os_log("No event for section %d item %d; a reload is pending", type: .error, indexPath.section, indexPath.item)
+            return nil
+        }
+        return events[indexPath.item]
+    }
+
+    fileprivate func placeholderStartDate(at indexPath: IndexPath) -> Date {
+        flowLayout.dateForColumnHeader(at: indexPath)
+    }
+    
     fileprivate func updateView(_ animated: Bool = false) {
         switch calendarType {
         case .week:
@@ -405,16 +422,11 @@ extension WRWeekView: UICollectionViewDelegate, UICollectionViewDataSource {
     }
     
     public func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let date = flowLayout.dateForColumnHeader(at: indexPath)
-        let key = dateFormatter.string(from: date)
-        let events = eventBySection[key]
-        
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ReuseIdentifiers.defaultCell,
                                                       for: indexPath) as? WREventCell
         guard cell != nil else { fatalError() }
-        guard events != nil else { fatalError() }
         
-        cell!.event = events![indexPath.row]
+        cell!.event = event(at: indexPath)
         
         return cell!
     }
@@ -504,27 +516,12 @@ extension WRWeekView: WRWeekViewFlowLayoutDelegate {
     }
     
     func collectionView(_ collectionView: UICollectionView, layout: WRWeekViewFlowLayout, startTimeForItemAtIndexPath indexPath: IndexPath) -> Date {
-        let date = flowLayout.dateForColumnHeader(at: indexPath)
-        let key = dateFormatter.string(from: date)
-
-        if let events = eventBySection[key] {
-            let event = events[indexPath.item]
-            return event.startDate
-        } else {
-            fatalError()
-        }
+        return event(at: indexPath)?.startDate ?? placeholderStartDate(at: indexPath)
     }
     
     func collectionView(_ collectionView: UICollectionView, layout: WRWeekViewFlowLayout, endTimeForItemAtIndexPath indexPath: IndexPath) -> Date {
-        let date = flowLayout.dateForColumnHeader(at: indexPath)
-        let key = dateFormatter.string(from: date)
-        
-        if let events = eventBySection[key] {
-            let event = events[indexPath.item]
-            return event.endDate
-        } else {
-            fatalError()
-        }
+        // An hour long, so that the placeholder frame never has a negative height.
+        return event(at: indexPath)?.endDate ?? placeholderStartDate(at: indexPath).addingTimeInterval(3600)
     }
 }
 
