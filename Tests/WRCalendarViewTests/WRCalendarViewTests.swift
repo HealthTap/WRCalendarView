@@ -15,7 +15,14 @@ final class WRCalendarViewTests: XCTestCase {
         var zPosition: VisibilityPriority { .high }
     }
 
-    private let calendar = Calendar(identifier: .gregorian)
+    private final class Delegate: NSObject, WRWeekViewDelegate {
+        var selectedEventId: String?
+        func view(startDate _: Date, interval _: Int) {}
+        func tap(date _: Date) {}
+        func selectEvent(_ event: WREventType) { selectedEventId = event.id }
+    }
+
+    private var calendar = Calendar(identifier: .gregorian)
     private var window: UIWindow!
     private var weekView: WRWeekView!
 
@@ -59,9 +66,51 @@ final class WRCalendarViewTests: XCTestCase {
     }
 
     func testTimeZoneChange() {
-        makeWeekView(.day, events: events(day: 0, count: 4))
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let events = events(day: 0, count: 4) // 1:00, 7:00, 13:00 and 19:00 UTC
+        makeWeekView(.day, events: events, showing: date(day: 0, hour: 6))
+        XCTAssertEqual(titlesSeenWhileScrolling(), ["0-0", "0-1", "0-2", "0-3"])
+        // 6:00 UTC is still the day before at UTC-11, and so are the first two events.
         weekView.timeZone = TimeZone(secondsFromGMT: -11 * 3600)!
         _ = titlesSeenWhileScrolling()
+        waitForReload()
+        weekView.setEvents(events: events)
+        waitForReload()
+        XCTAssertEqual(titlesSeenWhileScrolling(), ["0-0", "0-1"])
+    }
+
+    func testSelectionBeforeReloadOpensTheEventOnScreen() throws {
+        makeWeekView(.day, events: events(day: 0, count: 4) + events(day: 1, count: 4))
+        let delegate = Delegate()
+        weekView.delegate = delegate
+        let view = weekView.collectionView!
+        let indexPath = try XCTUnwrap(view.indexPathsForVisibleItems.first {
+            (view.cellForItem(at: $0) as? WREventCell)?.event?.id.hasPrefix("0-") == true
+        })
+        weekView.setCalendarDate(date(day: 1, hour: 9))
+        let shownEventId = try XCTUnwrap((view.cellForItem(at: indexPath) as? WREventCell)?.event?.id)
+        weekView.collectionView(view, didSelectItemAt: indexPath)
+        XCTAssertEqual(delegate.selectedEventId, shownEventId)
+        waitForReload()
+    }
+
+    func testMissingEventIsReportedOncePerReload() {
+        makeWeekView(.day, events: events(day: 0, count: 4))
+        var reportCount = 0
+        weekView.onMissingEvent = { _ in reportCount += 1 }
+        _ = titlesSeenWhileScrolling()
+        XCTAssertEqual(reportCount, 0)
+        weekView.setCalendarDate(date(day: 1, hour: 9))
+        _ = titlesSeenWhileScrolling()
+        XCTAssertEqual(reportCount, 1)
+        waitForReload()
+        _ = titlesSeenWhileScrolling()
+        XCTAssertEqual(reportCount, 1)
+        weekView.setCalendarDate(date(day: 0, hour: 9))
+        waitForReload()
+        weekView.setCalendarDate(date(day: 1, hour: 9))
+        _ = titlesSeenWhileScrolling()
+        XCTAssertEqual(reportCount, 2)
         waitForReload()
     }
 
@@ -95,9 +144,9 @@ final class WRCalendarViewTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// Fixed dates, away from clock changes, so that the result doesn't depend on when the tests run.
     private func date(day: Int, hour: Int) -> Date {
-        let start = calendar.date(byAdding: .day, value: day, to: calendar.startOfDay(for: Date()))!
-        return calendar.date(byAdding: .hour, value: hour, to: start)!
+        calendar.date(from: DateComponents(year: 2026, month: 6, day: 10 + day, hour: hour))!
     }
 
     private func events(day: Int, count: Int) -> [Event] {
@@ -106,13 +155,14 @@ final class WRCalendarViewTests: XCTestCase {
         }
     }
 
-    private func makeWeekView(_ type: CalendarType, events: [Event]) {
+    private func makeWeekView(_ type: CalendarType, events: [Event], showing date: Date? = nil) {
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 500))
         weekView = WRWeekView(calendarType: type, showColumnHeader: true)
         weekView.frame = window.bounds
         window.addSubview(weekView)
         window.isHidden = false
-        weekView.setCalendarDate(Date())
+        weekView.setCalendarDate(date ?? self.date(day: 0, hour: 9))
+        weekView.timeZone = calendar.timeZone
         waitForReload()
         weekView.setEvents(events: events)
         waitForReload()

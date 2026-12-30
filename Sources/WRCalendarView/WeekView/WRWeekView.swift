@@ -74,6 +74,11 @@ public class WRWeekView: UIView {
     
     public weak var delegate: WRWeekViewDelegate?
 
+    /// Called when the collection view asks for an event that no longer exists, at most once per reload.
+    /// It can run during layout, so only log from it: don't change or reload the calendar.
+    public var onMissingEvent: ((IndexPath) -> Void)?
+    private var hasReportedMissingEvent = false
+
     public private(set) var calendarType: CalendarType
 
     var showColumnHeader: Bool
@@ -216,6 +221,7 @@ public class WRWeekView: UIView {
         if reloadEvents {
             groupEventsBySection()
         }
+        hasReportedMissingEvent = false
         flowLayout.invalidateLayoutCache()
         collectionView.reloadData()
     }
@@ -266,16 +272,23 @@ public class WRWeekView: UIView {
     fileprivate func event(at indexPath: IndexPath) -> WREventType? {
         let key = dateFormatter.string(from: flowLayout.dateForColumnHeader(at: indexPath))
         guard let events = eventBySection[key], indexPath.item < events.count else {
-            os_log("No event for section %d item %d; a reload is pending", type: .error, indexPath.section, indexPath.item)
+            reportMissingEvent(at: indexPath)
             return nil
         }
         return events[indexPath.item]
     }
 
+    private func reportMissingEvent(at indexPath: IndexPath) {
+        guard !hasReportedMissingEvent else { return }
+        hasReportedMissingEvent = true
+        os_log("No event for section %ld item %ld", type: .error, indexPath.section, indexPath.item)
+        onMissingEvent?(indexPath)
+    }
+
     fileprivate func placeholderStartDate(at indexPath: IndexPath) -> Date {
         flowLayout.dateForColumnHeader(at: indexPath)
     }
-    
+
     fileprivate func updateView(_ animated: Bool = false) {
         switch calendarType {
         case .week:
@@ -401,13 +414,9 @@ extension WRWeekView: UICollectionViewDelegate, UICollectionViewDataSource {
     }
     
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let date = flowLayout.dateForColumnHeader(at: indexPath)
-        let key = dateFormatter.string(from: date)
-        
-        if let events = eventBySection[key], indexPath.item < events.count {
-            let event = events[indexPath.item]
-            delegate?.selectEvent(event)
-        }
+        // Open the event that the cell shows: until a pending reload runs, `indexPath` can stand for another day's event.
+        guard let event = (collectionView.cellForItem(at: indexPath) as? WREventCell)?.event else { return }
+        delegate?.selectEvent(event)
     }
     
     public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
