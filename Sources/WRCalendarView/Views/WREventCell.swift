@@ -78,8 +78,29 @@ class WREventCell: UICollectionViewCell {
                 contentView.layer.masksToBounds = true
                 backgroundColor = UIColor.clear
                 layer.zPosition = CGFloat(event.zPosition.rawValue)
+            } else {
+                clearContent()
             }
         }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        event = nil
+    }
+
+    private func clearContent() {
+        titleLabel.attributedText = nil
+        subtitleLabel.attributedText = nil
+        imageView.image = nil
+        imageView.isHidden = true
+        titleLabelLeadingConstraint.constant = 4
+        contentView.backgroundColor = .clear
+        contentView.layer.borderWidth = 0
+        contentView.layer.borderColor = nil
+        contentView.alpha = 1.0
+        backgroundColor = .clear
+        layer.zPosition = 0
     }
     
     func updateColors() {
